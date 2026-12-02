@@ -1,19 +1,24 @@
 use recordkeeper_macros::SaveBin;
 
-use crate::{error::SaveError, flags::BitFlags};
+use crate::{error::SaveError, flags::BitFlags, SaveVersion};
 
-pub(crate) const SYSTEM_VERSION: u32 = 2;
+pub(crate) const SYSTEM_VERSION: SaveVersion = SaveVersion::Known(2);
 pub(crate) const SYSTEM_MAGIC: [u8; 4] = [0x74, 0x60, 0xab, 0xe6];
 
 pub const SAVE_SLOT_COUNT: usize = 5;
+
+pub fn latest_supported_system_version() -> SaveVersion {
+    SYSTEM_VERSION
+}
 
 #[derive(SaveBin, Debug)]
 pub struct SystemData {
     #[assert(SYSTEM_MAGIC)]
     _magic: [u8; 4],
-    #[assert(SYSTEM_VERSION, SaveError::UnsupportedVersion(ACTUAL, SYSTEM_VERSION))]
-    version: u32,
+    #[assert(SYSTEM_VERSION, SaveError::UnsupportedVersion(ACTUAL, vec![SYSTEM_VERSION]))]
+    pub(crate) version: SaveVersion,
 
+    #[loc(0x8)]
     flags: BitFlags<1, 2>,
 
     /// Index is `option_id` from `MNU_option_*`

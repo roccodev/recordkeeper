@@ -1,4 +1,5 @@
 use crate::error::SaveError;
+use crate::SaveVersion;
 use byteorder::{ByteOrder, LittleEndian, ReadBytesExt};
 use std::convert::Infallible;
 use std::io::Cursor;
@@ -70,17 +71,17 @@ pub trait SaveBin: Sized {
     ///
     /// The cursor's internal marker will be modified after the call,
     /// even if the read fails.
-    fn read(bytes: &mut Cursor<&[u8]>) -> Result<Self, Self::ReadError>;
+    fn read(bytes: &mut Cursor<&[u8]>, ver: SaveVersion) -> Result<Self, Self::ReadError>;
 
     /// Writes the type to a byte buffer.
     ///
     /// ## Panics
     /// This function may panic if there isn't enough space to write the data.
     /// When writing save files, the old save file data should be used as the base.
-    fn write(&self, bytes: &mut [u8]) -> Result<(), Self::WriteError>;
+    fn write(&self, bytes: &mut [u8], ver: SaveVersion) -> Result<(), Self::WriteError>;
 
     /// Returns the total size of this type *when serialized into the save binary format*.
-    fn size() -> usize {
+    fn size(ver: SaveVersion) -> usize {
         std::mem::size_of::<Self>()
     }
 }
@@ -92,11 +93,11 @@ macro_rules! byteorder_impl {
                 type ReadError = std::io::Error;
                 type WriteError = std::convert::Infallible;
 
-                fn read(bytes: &mut Cursor<&[u8]>) -> Result<Self, Self::ReadError> {
+                fn read(bytes: &mut Cursor<&[u8]>, _: SaveVersion) -> Result<Self, Self::ReadError> {
                     paste::paste! { bytes.[<read_ $types >]::<LittleEndian>() }
                 }
 
-                fn write(&self, bytes: &mut [u8]) -> Result<(), Self::WriteError> {
+                fn write(&self, bytes: &mut [u8], _: SaveVersion) -> Result<(), Self::WriteError> {
                     paste::paste! { LittleEndian::[<write_ $types >](bytes, *self) }
                     Ok(())
                 }
@@ -111,11 +112,11 @@ impl SaveBin for u8 {
     type ReadError = std::io::Error;
     type WriteError = SaveError;
 
-    fn read(bytes: &mut Cursor<&[u8]>) -> Result<Self, Self::ReadError> {
+    fn read(bytes: &mut Cursor<&[u8]>, _: SaveVersion) -> Result<Self, Self::ReadError> {
         bytes.read_u8()
     }
 
-    fn write(&self, bytes: &mut [u8]) -> Result<(), Self::WriteError> {
+    fn write(&self, bytes: &mut [u8], _: SaveVersion) -> Result<(), Self::WriteError> {
         let pos = bytes.get_mut(0).ok_or(SaveError::UnexpectedEof)?;
         *pos = *self;
         Ok(())
@@ -126,12 +127,12 @@ impl SaveBin for i8 {
     type ReadError = std::io::Error;
     type WriteError = SaveError;
 
-    fn read(bytes: &mut Cursor<&[u8]>) -> Result<Self, Self::ReadError> {
+    fn read(bytes: &mut Cursor<&[u8]>, _: SaveVersion) -> Result<Self, Self::ReadError> {
         bytes.read_i8()
     }
 
-    fn write(&self, bytes: &mut [u8]) -> Result<(), Self::WriteError> {
-        (*self as u8).write(bytes)
+    fn write(&self, bytes: &mut [u8], ver: SaveVersion) -> Result<(), Self::WriteError> {
+        (*self as u8).write(bytes, ver)
     }
 }
 
@@ -139,13 +140,13 @@ impl SaveBin for bool {
     type ReadError = std::io::Error;
     type WriteError = SaveError;
 
-    fn read(bytes: &mut Cursor<&[u8]>) -> Result<Self, Self::ReadError> {
-        let value = <u8 as SaveBin>::read(bytes)?;
+    fn read(bytes: &mut Cursor<&[u8]>, ver: SaveVersion) -> Result<Self, Self::ReadError> {
+        let value = <u8 as SaveBin>::read(bytes, ver)?;
         Ok(value != 0)
     }
 
-    fn write(&self, bytes: &mut [u8]) -> Result<(), Self::WriteError> {
-        u8::from(*self).write(bytes)
+    fn write(&self, bytes: &mut [u8], ver: SaveVersion) -> Result<(), Self::WriteError> {
+        u8::from(*self).write(bytes, ver)
     }
 }
 
@@ -153,11 +154,11 @@ impl<T> SaveBin for PhantomData<T> {
     type ReadError = Infallible;
     type WriteError = Infallible;
 
-    fn read(_: &mut Cursor<&[u8]>) -> Result<Self, Self::ReadError> {
+    fn read(_: &mut Cursor<&[u8]>, _: SaveVersion) -> Result<Self, Self::ReadError> {
         Ok(Self)
     }
 
-    fn write(&self, _: &mut [u8]) -> Result<(), Self::WriteError> {
+    fn write(&self, _: &mut [u8], _: SaveVersion) -> Result<(), Self::WriteError> {
         Ok(())
     }
 }
@@ -170,10 +171,10 @@ where
     type ReadError = SaveError;
     type WriteError = T::WriteError;
 
-    fn read(bytes: &mut Cursor<&[u8]>) -> Result<Self, Self::ReadError> {
+    fn read(bytes: &mut Cursor<&[u8]>, ver: SaveVersion) -> Result<Self, Self::ReadError> {
         let mut items = Vec::with_capacity(N);
         for _ in 0..N {
-            let item = T::read(bytes).map_err(Into::into)?;
+            let item = T::read(bytes, ver).map_err(Into::into)?;
             items.push(item);
         }
         // Unreachable since we return early if we do not successfully read N elements.
@@ -183,21 +184,21 @@ where
         }
     }
 
-    fn write(&self, bytes: &mut [u8]) -> Result<(), Self::WriteError> {
+    fn write(&self, bytes: &mut [u8], ver: SaveVersion) -> Result<(), Self::WriteError> {
         let mut pos = 0;
-        let item_size = T::size();
+        let item_size = T::size(ver);
 
         for item in self {
             let cur_bytes = &mut bytes[pos..];
-            item.write(cur_bytes)?;
+            item.write(cur_bytes, ver)?;
             pos += item_size;
         }
 
         Ok(())
     }
 
-    fn size() -> usize {
-        T::size() * N
+    fn size(ver: SaveVersion) -> usize {
+        T::size(ver) * N
     }
 }
 
@@ -210,11 +211,11 @@ where
 
     type WriteError = T::WriteError;
 
-    fn read(bytes: &mut Cursor<&[u8]>) -> Result<Self, Self::ReadError> {
+    fn read(bytes: &mut Cursor<&[u8]>, ver: SaveVersion) -> Result<Self, Self::ReadError> {
         // Read into a vec first to avoid large stack allocations with Box::new.
         let mut items = Vec::with_capacity(N);
         for _ in 0..N {
-            let item = T::read(bytes)?;
+            let item = T::read(bytes, ver)?;
             items.push(item);
         }
         // Unreachable since we return early if we do not successfully read N elements.
@@ -224,12 +225,52 @@ where
         }
     }
 
-    fn write(&self, bytes: &mut [u8]) -> Result<(), Self::WriteError> {
+    fn write(&self, bytes: &mut [u8], ver: SaveVersion) -> Result<(), Self::WriteError> {
         let values: &[T; N] = self;
-        values.write(bytes)
+        values.write(bytes, ver)
     }
 
-    fn size() -> usize {
-        T::size() * N
+    fn size(ver: SaveVersion) -> usize {
+        T::size(ver) * N
+    }
+}
+
+impl<T: SaveBin> SaveBin for Option<T> {
+    type ReadError = T::ReadError;
+    type WriteError = T::WriteError;
+
+    fn read(bytes: &mut Cursor<&[u8]>, ver: SaveVersion) -> Result<Self, Self::ReadError> {
+        T::read(bytes, ver).map(Some)
+    }
+
+    fn write(&self, bytes: &mut [u8], ver: SaveVersion) -> Result<(), Self::WriteError> {
+        match self {
+            Some(s) => s.write(bytes, ver),
+            None => Ok(()),
+        }
+    }
+
+    fn size(ver: SaveVersion) -> usize {
+        T::size(ver)
+    }
+}
+
+impl SaveBin for SaveVersion {
+    type ReadError = std::io::Error;
+    type WriteError = SaveError;
+
+    fn read(bytes: &mut Cursor<&[u8]>, ver: SaveVersion) -> Result<Self, Self::ReadError> {
+        u8::read(bytes, ver).map(SaveVersion::Known)
+    }
+
+    fn write(&self, bytes: &mut [u8], ver: SaveVersion) -> Result<(), Self::WriteError> {
+        match self {
+            SaveVersion::Known(v) => v.write(bytes, ver),
+            _ => panic!("cannot write unknown version"),
+        }
+    }
+
+    fn size(ver: SaveVersion) -> usize {
+        u8::size(ver)
     }
 }

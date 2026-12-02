@@ -3,6 +3,7 @@ use crate::item::Inventory;
 use crate::save::character::{Character, Ouroboros, CHARACTER_MAX, OUROBOROS_MAX};
 use crate::save::enemy::{EnemyTombstone, ENEMY_TOMBSTONE_MAX};
 use crate::save::flags::AllFlags;
+use crate::SaveVersion;
 use crate::{
     character::{
         formation::{PartyFormation, PARTY_FORMATION_MAX},
@@ -38,8 +39,13 @@ pub mod menu;
 pub mod npc;
 pub mod stats;
 
-pub(crate) const SAVE_VERSION: u8 = 10;
+pub(crate) const SUPPORTED_VERSIONS: &[SaveVersion] =
+    &[SaveVersion::Known(10), SaveVersion::Known(11)];
 pub(crate) const SAVE_MAGIC: [u8; 4] = [0x6a, 0xfa, 0x68, 0xb3];
+
+pub fn latest_supported_game_version() -> SaveVersion {
+    *SUPPORTED_VERSIONS.last().unwrap()
+}
 
 /// Defines the save file binary structure.
 ///
@@ -52,8 +58,8 @@ pub(crate) const SAVE_MAGIC: [u8; 4] = [0x6a, 0xfa, 0x68, 0xb3];
 pub struct SaveData {
     #[assert(SAVE_MAGIC)]
     _magic: [u8; 4],
-    #[assert(SAVE_VERSION, SaveError::UnsupportedVersion(ACTUAL as u32, SAVE_VERSION as u32))]
-    save_version: u8,
+    #[assert_fn(|v| SUPPORTED_VERSIONS.contains(&v), SaveError::UnsupportedVersion(ACTUAL, SUPPORTED_VERSIONS.to_owned()))]
+    pub(crate) save_version: SaveVersion,
 
     #[loc(0x10)]
     pub play_time: PlayTime,
@@ -196,6 +202,9 @@ pub struct SaveData {
 
     #[loc(0x1bec5c)]
     pub dlc4: Dlc4,
+
+    #[min_version(0xb)]
+    _unk_s2e: Option<[u8; 0x340]>,
 }
 
 #[derive(SaveBin, Debug, Clone, Copy)]

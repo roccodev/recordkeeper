@@ -1,13 +1,19 @@
 //! Data model exported by the procedural macros for `SaveBin`.
 
-use std::{any::TypeId, marker::PhantomData};
+use std::{any::TypeId, fmt::Display, marker::PhantomData};
 
 /// Types that have a well-formed data model for the save file format.
 pub trait Model: 'static {
-    fn model() -> TypeModel;
+    fn model(ver: ModelVersion) -> TypeModel;
 }
 
 pub type ModelName = &'static str;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum ModelVersion {
+    Unknown,
+    Known(u8),
+}
 
 /// The model for a struct type, i.e. how it and its fields are represented
 /// in the save file.
@@ -110,7 +116,7 @@ macro_rules! builtin_impl {
     ($($types:tt ) *) => {
         $(
             impl Model for $types {
-                fn model() -> TypeModel {
+                fn model(_: crate::ModelVersion) -> TypeModel {
                     TypeModel::Primitive(stringify!($types))
                 }
             }
@@ -124,8 +130,8 @@ impl<T, const N: usize> Model for [T; N]
 where
     T: Model,
 {
-    fn model() -> TypeModel {
-        TypeModel::Array(Box::new((T::model(), N)))
+    fn model(ver: ModelVersion) -> TypeModel {
+        TypeModel::Array(Box::new((T::model(ver), N)))
     }
 }
 
@@ -133,13 +139,46 @@ impl<T, const N: usize> Model for Box<[T; N]>
 where
     T: Model,
 {
-    fn model() -> TypeModel {
-        TypeModel::Array(Box::new((T::model(), N)))
+    fn model(ver: ModelVersion) -> TypeModel {
+        TypeModel::Array(Box::new((T::model(ver), N)))
     }
 }
 
 impl<T: 'static> Model for PhantomData<T> {
-    fn model() -> TypeModel {
+    fn model(_: ModelVersion) -> TypeModel {
         TypeModel::Empty
+    }
+}
+
+impl<T> Model for Option<T>
+where
+    T: Model,
+{
+    fn model(ver: ModelVersion) -> TypeModel {
+        T::model(ver)
+    }
+}
+
+impl Model for ModelVersion {
+    fn model(ver: ModelVersion) -> TypeModel {
+        u8::model(ver)
+    }
+}
+
+impl From<Option<u8>> for ModelVersion {
+    fn from(value: Option<u8>) -> Self {
+        match value {
+            Some(v) => Self::Known(v),
+            None => Self::Unknown,
+        }
+    }
+}
+
+impl Display for ModelVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Known(v) => v.fmt(f),
+            Self::Unknown => f.write_str("Unknown"),
+        }
     }
 }

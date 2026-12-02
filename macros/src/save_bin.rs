@@ -7,8 +7,9 @@ use syn::{parse_macro_input, Data, DeriveInput, Expr, Field, Meta, Token};
 struct FieldVisitor<'ast> {
     field: &'ast Field,
     location: Option<TokenStream>,
-    assert_value: Option<TokenStream>,
+    assert_fn: Option<TokenStream>,
     assert_error: Option<TokenStream>,
+    min_version: Option<TokenStream>
 }
 
 impl<'ast> FieldVisitor<'ast> {
@@ -31,30 +32,49 @@ impl<'ast> FieldVisitor<'ast> {
         });
 
         let assert_error = self.assert_error.clone().unwrap_or_else(|| {
+            let assert_fn = self.assert_fn.clone().unwrap_or_else(|| quote! { () });
             quote! {
                 crate::error::SaveError::AssertionError(format!("(Actual) {:?} != (Expected) {:?}",
-                    ACTUAL, EXPECTED))
+                    ACTUAL, stringify!(#assert_fn)))
             }
         });
 
-        let assert_code = self.assert_value.as_ref().map(|assert_value| {
-            let field_type = self.field.ty.to_token_stream();
+        let assert_code = self.assert_fn.as_ref().map(|f| {
             quote! {
-                let EXPECTED: #field_type = #assert_value;
                 let ACTUAL = #var_name;
-                if EXPECTED != ACTUAL {
+                if !(#f)(ACTUAL) {
                     return Err(#assert_error)
                 }
             }
         });
 
-        quote! {
-            #loc_code
-            let __SIZE = <#type_ident as crate::io::SaveBin>::size();
+        let version_replace = self.field.ty.to_token_stream().to_string().contains("SaveVersion").then(|| {
+            quote! { __SAVE_VERSION = #var_name; }
+        });
+
+        let inner = quote! {
+            let __SIZE = <#type_ident as crate::io::SaveBin>::size(__SAVE_VERSION);
             let __POS_BEFORE_READ = __IN_BYTES.stream_position()?;
-            let #var_name = <#type_ident as crate::io::SaveBin>::read(__IN_BYTES)?;
+            let #var_name = <#type_ident as crate::io::SaveBin>::read(__IN_BYTES, __SAVE_VERSION)?;
             __IN_BYTES.seek(std::io::SeekFrom::Start(__POS_BEFORE_READ + __SIZE as u64))?;
             #assert_code
+            #version_replace
+            #var_name
+        };
+
+        match self.min_version.as_ref() {
+            Some(ver) => quote! {
+                #loc_code
+                let #var_name = if __SAVE_VERSION >= #ver {
+                    #inner
+                } else {
+                    Default::default()
+                };
+            },
+            None => quote! {
+                #loc_code
+                let #var_name = { #inner };
+            }
         }
     }
 
@@ -68,17 +88,33 @@ impl<'ast> FieldVisitor<'ast> {
             }
         });
 
+        let version_check = match self.min_version.as_ref() {
+            Some(ver) => quote! {
+                __SAVE_VERSION >= #ver
+            },
+            None => quote! { true }
+        };
+
         quote! {
             #loc_code
-            let __TMP_BYTES = &mut __OUT_BYTES[__POS..];
-            self. #name .write(__TMP_BYTES)?;
-            __POS += <#field_type as crate::io::SaveBin>::size();
+            if #version_check {
+                let __TMP_BYTES = &mut __OUT_BYTES[__POS..];
+                self. #name .write(__TMP_BYTES, __SAVE_VERSION)?;
+                __POS += <#field_type as crate::io::SaveBin>::size(__SAVE_VERSION);
+            }
         }
     }
 
     fn size_calc_tokens(&self) -> TokenStream {
         let type_ident = &self.field.ty;
         let field_name = self.field.ident.to_token_stream();
+
+        let version_check = match self.min_version.as_ref() {
+            Some(ver) => quote! {
+                __SAVE_VERSION >= #ver
+            },
+            None => quote! { true }
+        };
 
         match &self.location {
             Some(loc) => quote! {
@@ -87,14 +123,18 @@ impl<'ast> FieldVisitor<'ast> {
                     panic!("New location 0x{:x} is lower than current location 0x{:x} for field {}",
                         #loc, current_loc, stringify!(#field_name));
                 }
-                let _size = <#type_ident as crate::io::SaveBin>::size();
-                size += _size + #loc - current_loc;
-                current_loc = #loc + _size;
+                if #version_check {
+                    let _size = <#type_ident as crate::io::SaveBin>::size(__SAVE_VERSION);
+                    size += _size + #loc - current_loc;
+                    current_loc = #loc + _size;
+                }
             },
             None => quote! {
-                let _size = <#type_ident as crate::io::SaveBin>::size();
-                size += _size;
-                current_loc += _size;
+                if #version_check {
+                    let _size = <#type_ident as crate::io::SaveBin>::size(__SAVE_VERSION);
+                    size += _size;
+                    current_loc += _size;
+                }
             },
         }
     }
@@ -104,8 +144,15 @@ impl<'ast> FieldVisitor<'ast> {
         let field_name = self.field.ident.to_token_stream();
 
         let model_gen = quote! {
-            let _size = <#type_ident as crate::io::SaveBin>::size();
-            let _type = <#type_ident as recordkeeper_data_model::Model>::model();
+            let _size = <#type_ident as crate::io::SaveBin>::size(__SAVE_VERSION);
+            let _type = <#type_ident as recordkeeper_data_model::Model>::model(__SAVE_VERSION);
+        };
+
+        let version_check = match self.min_version.as_ref() {
+            Some(ver) => quote! {
+                __SAVE_VERSION >= #ver
+            },
+            None => quote! { true }
         };
 
         match &self.location {
@@ -114,16 +161,20 @@ impl<'ast> FieldVisitor<'ast> {
                     panic!("New location 0x{:x} is lower than current location 0x{:x} for field {}",
                         #loc, current_loc, stringify!(#field_name));
                 }
-                #model_gen;
-                __BUILDER.add_field(stringify!(#field_name), _type, #loc, _size);
-                size += _size + #loc - current_loc;
-                current_loc = #loc + _size;
+                if #version_check {
+                    #model_gen;
+                    __BUILDER.add_field(stringify!(#field_name), _type, #loc, _size);
+                    size += _size + #loc - current_loc;
+                    current_loc = #loc + _size;
+                }
             },
             None => quote! {
-                #model_gen;
-                __BUILDER.add_field(stringify!(#field_name), _type, current_loc, _size);
-                size += _size;
-                current_loc += _size;
+                if #version_check {
+                    #model_gen;
+                    __BUILDER.add_field(stringify!(#field_name), _type, current_loc, _size);
+                    size += _size;
+                    current_loc += _size;
+                }
             },
         }
     }
@@ -157,6 +208,7 @@ pub fn derive_save_deserialize(item: proc_macro::TokenStream) -> proc_macro::Tok
             let mut loc = None;
             let mut assert = None;
             let mut assert_error = None;
+            let mut min_version = None;
 
             for attr in &f.attrs {
                 let path = attr.path();
@@ -172,16 +224,29 @@ pub fn derive_save_deserialize(item: proc_macro::TokenStream) -> proc_macro::Tok
                         "syntax: #[assert(EXPECTED_VALUE)], or #[assert(EXPECTED, custom_error)",
                     );
                     let mut parts = parts.into_iter();
+                    let val = parts.next().unwrap().into_token_stream();
+                    assert = Some(quote! { |v| v == #val });
+                    assert_error = parts.next().map(ToTokens::into_token_stream);
+                } else if path.is_ident("assert_fn") {
+                    let parts: Punctuated<Expr, Token!(,)> = list.parse_args_with(Punctuated::parse_terminated)
+                    .expect(
+                        "syntax: #[assert_fn(|v| expr)], or #[assert_fn(|v| expr, custom_error)",
+                    );
+                    let mut parts = parts.into_iter();
                     assert = Some(parts.next().unwrap().into_token_stream());
                     assert_error = parts.next().map(ToTokens::into_token_stream);
+                } else if path.is_ident("min_version") {
+                    let id = list.tokens.clone();
+                    min_version = Some(quote! { crate::SaveVersion::Known(#id) });
                 }
             }
 
             FieldVisitor {
                 field: f,
                 location: loc,
-                assert_value: assert,
+                assert_fn: assert,
                 assert_error,
+                min_version
             }
         })
         .collect::<Vec<_>>();
@@ -227,26 +292,26 @@ pub fn derive_save_deserialize(item: proc_macro::TokenStream) -> proc_macro::Tok
             type ReadError = crate::error::SaveError;
             type WriteError = crate::error::SaveError;
 
-            fn read(__IN_BYTES: &mut std::io::Cursor::<&[u8]>) -> Result<Self, Self::ReadError> {
+            fn read(__IN_BYTES: &mut std::io::Cursor::<&[u8]>, mut __SAVE_VERSION: crate::SaveVersion) -> Result<Self, Self::ReadError> {
                 use std::io::Seek;
                 // Set up relative positions for start of struct.
                 let __BASE_OFFSET = __IN_BYTES.stream_position()?;
 
                 #parsers
 
-                let __SIZE = <Self as crate::io::SaveBin>::size();
+                let __SIZE = <Self as crate::io::SaveBin>::size(__SAVE_VERSION);
                 __IN_BYTES.seek(std::io::SeekFrom::Start(__BASE_OFFSET + __SIZE as u64))?;
 
                 Ok(Self { #(#field_names),*})
             }
 
-            fn write(&self, mut __OUT_BYTES: &mut [u8]) -> Result<(), Self::WriteError> {
+            fn write(&self, mut __OUT_BYTES: &mut [u8], __SAVE_VERSION: crate::SaveVersion) -> Result<(), Self::WriteError> {
                 let mut __POS = 0;
                 #writers
                 Ok(())
             }
 
-            fn size() -> usize { // TODO: const?
+            fn size(__SAVE_VERSION: crate::SaveVersion) -> usize { // TODO: const?
                 let mut current_loc: usize = 0;
                 let mut size: usize = 0;
 
@@ -258,7 +323,7 @@ pub fn derive_save_deserialize(item: proc_macro::TokenStream) -> proc_macro::Tok
         }
 
         impl #impl_generics recordkeeper_data_model::Model for #name #ty_generics #where_clause {
-            fn model() -> recordkeeper_data_model::TypeModel {
+            fn model(__SAVE_VERSION: recordkeeper_data_model::ModelVersion) -> recordkeeper_data_model::TypeModel {
                 let mut current_loc: usize = 0;
                 let mut size: usize = 0;
                 use std::any::TypeId;

@@ -27,6 +27,8 @@ pub enum DataFile {
     System(SystemFile),
 }
 
+pub type SaveVersion = recordkeeper_data_model::ModelVersion;
+
 impl DataFile {
     /// Reads a save or system file from a slice, and allocates it on the heap.
     /// Both the given buffer and the parsed save file will be allocated.
@@ -107,7 +109,7 @@ impl SaveFile {
     /// Both the given buffer and the parsed save file will be allocated.
     pub fn from_bytes(bytes: &[u8]) -> SaveResult<Self> {
         let mut reader = Cursor::new(bytes);
-        let save = SaveData::read(&mut reader)?;
+        let save = SaveData::read(&mut reader, SaveVersion::Unknown)?;
 
         Ok(Self {
             parsed: Box::new(save),
@@ -116,7 +118,8 @@ impl SaveFile {
     }
 
     pub fn write(&mut self) -> SaveResult<()> {
-        self.parsed.write(self.bytes.as_mut())
+        self.parsed
+            .write(self.bytes.as_mut(), self.parsed.save_version)
     }
 }
 
@@ -126,7 +129,7 @@ impl SystemFile {
     /// Both the given buffer and the parsed save file will be allocated.
     pub fn from_bytes(bytes: &[u8]) -> SaveResult<Self> {
         let mut reader = Cursor::new(bytes);
-        let save = SystemData::read(&mut reader)?;
+        let save = SystemData::read(&mut reader, SaveVersion::Unknown)?;
 
         Ok(Self {
             parsed: Box::new(save),
@@ -135,6 +138,6 @@ impl SystemFile {
     }
 
     pub fn write(&mut self) -> SaveResult<()> {
-        self.parsed.write(self.bytes.as_mut())
+        self.parsed.write(self.bytes.as_mut(), self.parsed.version)
     }
 }

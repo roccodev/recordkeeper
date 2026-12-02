@@ -7,17 +7,19 @@ use std::{
 
 use clap::{Parser, ValueEnum};
 use recordkeeper::{SaveData, SystemData};
-use recordkeeper_data_model::{Model, ModelName, TypeModel};
+use recordkeeper_data_model::{Model, ModelName, ModelVersion, TypeModel};
 
 mod imhex;
 
 #[derive(Parser)]
-#[command(author, version, about, arg_required_else_help = true)]
+#[command(author, about, arg_required_else_help = true)]
 pub struct Cli {
     #[arg(short, long, value_enum)]
     output: OutputFormat,
     #[arg(value_enum)]
     file: FileType,
+    #[arg(short, long)]
+    version: Option<u8>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
@@ -38,10 +40,19 @@ pub struct UniqueTypeName(pub String);
 fn main() {
     let cli = Cli::parse();
 
+    let mut version = ModelVersion::from(cli.version);
+    if version == ModelVersion::Unknown {
+        version = match cli.file {
+            FileType::Save => recordkeeper::latest_supported_game_version(),
+            FileType::System => recordkeeper::latest_supported_system_version(),
+        };
+    }
+
     let model = match cli.file {
-        FileType::Save => SaveData::model(),
-        FileType::System => SystemData::model(),
+        FileType::Save => SaveData::model(version),
+        FileType::System => SystemData::model(version),
     };
+
     let TypeModel::Struct(model) = model else {
         panic!()
     };
