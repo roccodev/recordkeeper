@@ -1,6 +1,6 @@
 [package]
 name = "recordkeeper"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 description = "Xenoblade Chronicles 3 save editing library"
 authors = ["RoccoDev <hey@rocco.dev>"]
 license = "LGPL-3.0-only"
@@ -18,8 +18,8 @@ strum = ["dep:strum"]
 map-bitmaps = []
 
 [dependencies]
-recordkeeper-macros = { version = "=0.2.0", path = "../macros" }
-recordkeeper-data-model = { version = "=0.1.0", path = "../data-model" }
+recordkeeper-macros = { version = "=0.3.0", path = "../macros" }
+recordkeeper-data-model = { version = "=0.2.0", path = "../data-model" }
 byteorder = "1.4.3"
 thiserror = "1.0.44"
 paste = "1.0.14"
