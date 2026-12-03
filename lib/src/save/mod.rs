@@ -1,5 +1,6 @@
 use crate::error::SaveError;
 use crate::item::Inventory;
+use crate::s2e::S2eData;
 use crate::save::character::{Character, Ouroboros, CHARACTER_MAX, OUROBOROS_MAX};
 use crate::save::enemy::{EnemyTombstone, ENEMY_TOMBSTONE_MAX};
 use crate::save::flags::AllFlags;
@@ -37,6 +38,7 @@ pub mod flags;
 pub mod item;
 pub mod menu;
 pub mod npc;
+pub mod s2e;
 pub mod stats;
 
 pub(crate) const SUPPORTED_VERSIONS: &[SaveVersion] =
@@ -204,7 +206,7 @@ pub struct SaveData {
     pub dlc4: Dlc4,
 
     #[min_version(0xb)]
-    _unk_s2e: Option<[u8; 0x340]>,
+    pub s2e: Option<S2eData>,
 }
 
 #[derive(SaveBin, Debug, Clone, Copy)]

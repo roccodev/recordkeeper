@@ -68,6 +68,8 @@ pub enum SystemFlag {
     Dlc4ClearNgp = 7,
     /// Whether a row with ID `E7BA87FE` exists in `RSC_PcCostumeOpen`
     Amiibo4Support = 8,
+    /// Whether the game has ever been saved on the Switch 2 edition
+    Switch2Edition = 9,
 }
 
 impl SystemData {
