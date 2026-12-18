@@ -10,24 +10,22 @@ pub struct S2eData {
     pub init: bool,
 
     #[loc(0x4)]
-    pub vault_missions: [Mission; 18],
-
-    _pad: [u8; 8], // probably
-    _unk: [u8; 256],
+    pub vault_missions: [Mission; 40],
 
     #[loc(0x1e4)] // assert
     build_crafter_levels: [u8; 17],
 
     #[loc(0x330)]
     pub build_crafter_points: u32,
+
+    _unk: [u8; 12],
 }
 
 #[derive(SaveBin, Clone, Debug)]
-#[size(12)]
 pub struct Mission {
     rank: u32,
     pub high_score: u32,
-    // (guess) 1 for the menu missions, 0 for the ascension quest mission
+    // (guess) 1 for the menu missions, 0 for the ascension quest mission & blank entries
     seen: bool,
     // maybe initial rewards?
     _b: bool,
