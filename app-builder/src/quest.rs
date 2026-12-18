@@ -16,6 +16,13 @@ pub fn read_quests(bdat: &BdatRegistry) -> QuestRegistry {
     let min_dlc4_quest = quests
         .get_row_by_hash(0xF7E2ACDC)
         .expect("no dlc4 quest marker")
+        .id()
+        .checked_add(1)
+        .unwrap();
+
+    let max_dlc4_quest = quests
+        .get_row_by_hash(0x2A8E0FD4)
+        .expect("no dlc4 max quest")
         .id();
 
     let mut quests = quests.rows().map(read_quest).collect::<Vec<_>>();
@@ -24,7 +31,7 @@ pub fn read_quests(bdat: &BdatRegistry) -> QuestRegistry {
         read_purpose(&row, &tasks, &mut quests);
     }
 
-    QuestRegistry::new(quests, min_dlc4_quest)
+    QuestRegistry::new(quests, min_dlc4_quest..=max_dlc4_quest)
 }
 
 pub fn read_quest_lang(bdat: &LangBdatRegistry) -> QuestLang {

@@ -1,5 +1,7 @@
 //! Quest IDs, flag IDs, conditions, etc.
 
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 use strum::{EnumIter, FromRepr};
 
@@ -11,7 +13,7 @@ use crate::{
 #[derive(Serialize, Deserialize)]
 pub struct QuestRegistry {
     quests: Vec<Quest>,
-    dlc4_spacer: IdInt,
+    dlc4_range: RangeInclusive<IdInt>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -68,11 +70,8 @@ pub enum TaskType {
 }
 
 impl QuestRegistry {
-    pub fn new(quests: Vec<Quest>, dlc4_spacer: IdInt) -> Self {
-        Self {
-            quests,
-            dlc4_spacer,
-        }
+    pub fn new(quests: Vec<Quest>, dlc4_range: RangeInclusive<IdInt>) -> Self {
+        Self { quests, dlc4_range }
     }
 
     pub fn get(&self, id: IdInt) -> Option<&Quest> {
@@ -82,7 +81,7 @@ impl QuestRegistry {
 
     pub fn start(&self, dlc4: bool) -> IdInt {
         if dlc4 {
-            self.dlc4_spacer.checked_add(1).unwrap()
+            *self.dlc4_range.start()
         } else {
             1
         }
@@ -90,10 +89,15 @@ impl QuestRegistry {
 
     pub fn end(&self, dlc4: bool) -> IdInt {
         if dlc4 {
-            self.quests.len().try_into().unwrap()
+            *self.dlc4_range.end()
         } else {
-            self.dlc4_spacer.checked_sub(1).unwrap()
+            self.dlc4_range.start().checked_sub(2).unwrap()
         }
+    }
+
+    pub fn s2e_range(&self) -> RangeInclusive<IdInt> {
+        // after max dlc4 is a spacer, then switch 2 quests
+        (*self.dlc4_range.end()).checked_add(2).unwrap()..=self.quests.len() as u32
     }
 }
 
